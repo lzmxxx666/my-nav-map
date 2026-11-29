@@ -680,6 +680,7 @@ class _MapPageState extends State<MapPage> with SingleTickerProviderStateMixin {
   StreamSubscription<double>? _headingSub;
   double _heading = 0;
   bool _hasHeading = false;
+  bool _headingFromGps = false;
   bool _rotateWithCompass = true;
 
   // 屏幕上的地图角度独立插值，避免跟随 20Hz 传感器跳变。
@@ -1023,10 +1024,12 @@ class _MapPageState extends State<MapPage> with SingleTickerProviderStateMixin {
 
   void _onHeading(double h) {
     final first = !_hasHeading;
+    final wasGps = _headingFromGps;
     _heading = h;
     _hasHeading = true;
+    _headingFromGps = false;
     final rounded = h.round() % 360;
-    if (first || rounded != _lastHudHeading) {
+    if (first || rounded != _lastHudHeading || wasGps) {
       _lastHudHeading = rounded;
       if (mounted) setState(() {});
     }
@@ -1090,6 +1093,14 @@ class _MapPageState extends State<MapPage> with SingleTickerProviderStateMixin {
   void _onPosition(Position p) {
     final filtered = _filter.add(p);
     if (filtered == null) return;
+
+    // iOS 上如果磁力计插件没有数据，用 GPS 真北航向减磁偏角兜底，
+    // 至少行进时地图仍能朝对方向（静止时无法得到航向）。
+    if (!_hasHeading && p.headingAccuracy > 0 && p.speed >= 0.8) {
+      _heading = GeoMath.normalize360(p.heading - _declination);
+      _hasHeading = true;
+      _headingFromGps = true;
+    }
 
     // 用「真北航向 - 磁北航向」累计磁偏角样本，仅在明显移动时采样。
     if (_hasHeading &&
@@ -1612,8 +1623,14 @@ class _MapPageState extends State<MapPage> with SingleTickerProviderStateMixin {
             _hudLine(
               '磁北',
               _hasHeading
-                  ? '${_heading.toStringAsFixed(0)}°'
+                  ? '${_heading.toStringAsFixed(0)}°${_headingFromGps ? ' GPS' : ''}'
                   : (_compass.available ? '等待…' : '无磁力计'),
+            ),
+            _hudLine(
+              '罗盘',
+              _hasHeading
+                  ? (_headingFromGps ? 'GPS 航向' : '工作中')
+                  : (_compass.available ? '等待数据' : '不可用'),
             ),
             _hudLine(
               '磁偏角',
