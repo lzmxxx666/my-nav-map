@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import PDFKit
+import CoreLocation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -15,6 +16,9 @@ import PDFKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfRenderPlugin") {
       PdfRenderPlugin.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HeadingPlugin") {
+      HeadingPlugin.register(with: registrar)
     }
   }
 }
@@ -114,5 +118,70 @@ private final class PdfRenderPlugin {
         "pageHeightPt": Double(bounds.height),
       ])
     }
+  }
+}
+
+/// iOS 原生磁航向：优先使用系统校准过的 CLHeading，
+/// 不依赖 sensors_plus 的 CoreMotion 原始磁力计。
+private final class HeadingPlugin: NSObject, FlutterStreamHandler, CLLocationManagerDelegate {
+  private static var retained: [HeadingPlugin] = []
+
+  private let manager = CLLocationManager()
+  private var sink: FlutterEventSink?
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let instance = HeadingPlugin()
+    retained.append(instance)
+    let channel = FlutterEventChannel(
+      name: "my_nav_app/heading",
+      binaryMessenger: registrar.messenger()
+    )
+    channel.setStreamHandler(instance)
+  }
+
+  override init() {
+    super.init()
+    manager.delegate = self
+    manager.headingFilter = 1.0
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    sink = events
+    guard CLLocationManager.headingAvailable() else {
+      events(FlutterError(
+        code: "heading_unavailable",
+        message: "设备没有磁力计",
+        details: nil
+      ))
+      return nil
+    }
+    manager.startUpdatingHeading()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    manager.stopUpdatingHeading()
+    sink = nil
+    return nil
+  }
+
+  func locationManager(
+    _ manager: CLLocationManager,
+    didUpdateHeading newHeading: CLHeading
+  ) {
+    let magnetic = newHeading.magneticHeading
+    guard magnetic >= 0 else { return }
+    sink?([
+      "magnetic": magnetic,
+      "true": newHeading.trueHeading,
+      "accuracy": newHeading.headingAccuracy,
+    ])
+  }
+
+  func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+    true
   }
 }

@@ -435,6 +435,8 @@ class CompassService {
 
   StreamSubscription<MagnetometerEvent>? _magSub;
   StreamSubscription<AccelerometerEvent>? _accSub;
+  StreamSubscription<dynamic>? _nativeSub;
+  Timer? _nativeFallbackTimer;
 
   double? _ax, _ay, _az;
   final List<double> _rawHistory = <double>[];
@@ -447,7 +449,42 @@ class CompassService {
   bool get hasHeading => _hasHeading;
   bool get available => _available;
 
-  void start() {
+  void start({bool preferNativeHeading = false}) {
+    if (preferNativeHeading) {
+      _startNativeHeading();
+    } else {
+      _startSensors();
+    }
+  }
+
+  /// iOS 用原生 CLHeading（系统校准过的磁航向），比原始磁力计稳。
+  void _startNativeHeading() {
+    _nativeSub = const EventChannel('my_nav_app/heading')
+        .receiveBroadcastStream()
+        .listen(
+          (event) {
+            if (event is Map) {
+              final value = event['magnetic'];
+              if (value is num && value >= 0) {
+                _applyHeading(value.toDouble());
+              }
+            }
+          },
+          onError: (_) {
+            _available = false;
+            _startSensors();
+          },
+          cancelOnError: false,
+        );
+    // 原生通道没有任何数据时，退回 sensors_plus。
+    _nativeFallbackTimer = Timer(const Duration(seconds: 3), () {
+      if (!_hasHeading) _startSensors();
+    });
+  }
+
+  void _startSensors() {
+    if (_magSub != null) return;
+    _available = true;
     _magSub =
         magnetometerEventStream(
           samplingPeriod: const Duration(milliseconds: 50),
@@ -484,7 +521,10 @@ class CompassService {
     final yh = e.y * cr - e.z * sr;
 
     final degrees = GeoMath.normalize360(math.atan2(-xh, yh) * GeoMath.rad2deg);
+    _applyHeading(degrees);
+  }
 
+  void _applyHeading(double degrees) {
     // 先用 3 点圆周中值剔除单次磁干扰尖峰。
     _rawHistory.add(degrees);
     if (_rawHistory.length > 3) _rawHistory.removeAt(0);
@@ -529,6 +569,8 @@ class CompassService {
   }
 
   Future<void> dispose() async {
+    _nativeFallbackTimer?.cancel();
+    await _nativeSub?.cancel();
     await _magSub?.cancel();
     await _accSub?.cancel();
     await _headings.close();
@@ -714,7 +756,7 @@ class _MapPageState extends State<MapPage> with SingleTickerProviderStateMixin {
     _displayAngle = ValueNotifier<double>(0);
     _angleTicker = createTicker(_onAngleTick)..start();
     _headingSub = _compass.headings.listen(_onHeading);
-    _compass.start();
+    _compass.start(preferNativeHeading: Platform.isIOS);
     unawaited(_knownPoints.ensureLoaded());
     unawaited(_restore());
     unawaited(_initLocation());
