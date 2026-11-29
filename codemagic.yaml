@@ -1,0 +1,39 @@
+# Codemagic 配置：在云端 macOS 上构建 unsigned IPA。
+# 用法：
+#   1. 把本文件放在仓库根目录（与 pubspec.yaml 同级）。
+#   2. Codemagic 里 Add application -> 选择 GitHub 仓库。
+#   3. 选择 "codemagic.yaml" 构建配置，运行 ios-unsigned。
+# 产物：MyNavApp-unsigned.ipa（Codemagic 构建页 Artifacts 下载）。
+
+workflows:
+  ios-unsigned:
+    name: MyNavApp iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    environment:
+      flutter: 3.50.1
+      cocoapods: default
+
+    scripts:
+      - name: Flutter doctor
+        script: flutter doctor -v
+
+      - name: Resolve packages
+        script: flutter pub get
+
+      # Flutter 会自动生成 Podfile 并 pod install；不需要 Apple 账号。
+      - name: Build iOS without codesign
+        script: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          rm -rf Payload MyNavApp-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry MyNavApp-unsigned.ipa Payload
+          ls -lh MyNavApp-unsigned.ipa
+
+    artifacts:
+      - MyNavApp-unsigned.ipa

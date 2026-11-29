@@ -1,0 +1,69 @@
+name: Build iOS IPA (unsigned)
+
+# 在 GitHub Actions 的 macOS runner 上编译 Flutter iOS，并产出可下载的 unsigned IPA。
+# 触发方式：Actions 页面手动 Run workflow，或 push 到 main。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/ios-unsigned.yml'
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.50.1
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Flutter doctor
+        run: flutter doctor -v
+
+      - name: Install CocoaPods if missing
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then
+            sudo gem install cocoapods --no-document
+          fi
+          pod --version
+
+      - name: Resolve packages
+        run: flutter pub get
+
+      # Flutter 会自动生成 ios/Podfile 并执行 pod install。
+      # --no-codesign：不依赖 Apple 开发者账号，产出未签名 .app。
+      - name: Build iOS without codesign
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          rm -rf Payload MyNavApp-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry MyNavApp-unsigned.ipa Payload
+          ls -lh MyNavApp-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyNavApp-unsigned-ipa
+          path: MyNavApp-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

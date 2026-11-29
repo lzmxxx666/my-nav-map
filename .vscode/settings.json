@@ -1,0 +1,16 @@
+{
+  "dart.flutterSdkPath": "D:\\flutter",
+  "terminal.integrated.env.windows": {
+    "JAVA_HOME": "C:\\Java\\jdk-21",
+    "PATH": "${env:PATH};C:\\Java\\jdk-21\\bin"
+  },
+  "java.jdt.ls.java.home": "C:\\Java\\jdk-21",
+  "java.import.gradle.java.home": "C:\\Java\\jdk-21",
+  "java.configuration.runtimes": [
+    {
+      "name": "JavaSE-21",
+      "path": "C:\\Java\\jdk-21",
+      "default": true
+    }
+  ]
+}
